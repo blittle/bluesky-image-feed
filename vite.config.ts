@@ -4,7 +4,7 @@ export default defineConfig({
   plugins: [],
   build: {
     lib: {
-      entry: "src/bluesky-image-feed.js",
+      entry: "src/bluesky-image-feed.jsx",
       formats: ["es"],
       fileName: () => "bluesky-image-feed.js",
     },
@@ -14,4 +14,7 @@ export default defineConfig({
       },
     },
   },
+  esbuild: {
+    jsx: "automatic"
+  }
 });

@@ -12,6 +12,7 @@
     "preact": "^10.27.2"
   },
   "devDependencies": {
+    "@preact/compat": "^18.3.2",
     "typescript": "^5.9.2",
     "vite": "^7.1.9"
   }
