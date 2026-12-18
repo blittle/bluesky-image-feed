@@ -263,6 +263,79 @@ const STYLES = `
   z-index: 1;
 }
 
+/* ---------- Ambient ---------- */
+
+/* A heavily blurred copy of the photo in focus fills the viewport behind the
+   gallery, cross-fading as you scroll or hover. No pixel reads needed. */
+.bif-ambient {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+  background: var(--bif-ambient-base, #0d0d10);
+  opacity: 0;
+  transition: opacity 0.9s ease;
+}
+.bif-ambient.is-visible { opacity: 1; }
+.bif-ambient img,
+.bif-glow img {
+  position: absolute;
+  inset: -15%;
+  width: 130%;
+  height: 130%;
+  object-fit: cover;
+  filter: blur(var(--bif-ambient-blur, 90px)) saturate(var(--bif-ambient-saturate, 1.5));
+  animation: bif-ambient-in 1.4s ease both;
+}
+.bif-ambient-veil,
+.bif-glow-veil {
+  position: absolute;
+  inset: 0;
+  background: var(--bif-ambient-veil, rgb(10 10 14 / 0.5));
+}
+.bif-ambient-veil {
+  /* vignette keeps edges calm and photos the brightest thing on screen */
+  background:
+    radial-gradient(120% 90% at 50% 40%, transparent 0%, rgb(0 0 0 / 0.35) 100%),
+    var(--bif-ambient-veil, rgb(10 10 14 / 0.5));
+}
+.bif-root[data-ambient="light"] {
+  --bif-ambient-base: #f4f4f2;
+  --bif-ambient-veil: rgb(255 255 255 / 0.55);
+  --bif-ambient-saturate: 1.3;
+}
+.bif-root[data-ambient] {
+  padding: var(--bif-frame, clamp(12px, 4vw, 56px));
+}
+.bif-root[data-ambient] .bif-grid {
+  gap: var(--bif-gap, 10px);
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
+}
+.bif-root[data-ambient] .bif-thumb {
+  background: rgb(255 255 255 / 0.06);
+}
+.bif-root[data-ambient] .bif-tile {
+  box-shadow: 0 18px 40px -24px rgb(0 0 0 / 0.6);
+}
+@keyframes bif-ambient-in { from { opacity: 0; } }
+@media (hover: none) {
+  .bif-ambient img { animation-duration: 2s; }
+}
+
+/* Lightbox glow: the open photo, blurred, replaces the flat black backdrop */
+.bif-glow {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+  --bif-ambient-blur: 110px;
+  --bif-ambient-saturate: 1.6;
+  --bif-ambient-veil: rgb(6 6 8 / 0.62);
+}
+.bif-glow img { animation-duration: 0.9s; }
+
 /* ---------- Lightbox ---------- */
 
 .bif-lightbox {
@@ -290,6 +363,7 @@ const STYLES = `
 
 .bif-stage {
   position: relative;
+  z-index: 1;
   min-height: 0;
   box-sizing: border-box;
   padding: 56px 80px 20px;
@@ -303,6 +377,7 @@ const STYLES = `
 .bif-frame {
   --ar: 1;
   position: relative;
+  box-shadow: 0 50px 120px -40px rgb(0 0 0 / 0.85);
   width: min(100cqw, calc(100cqh * var(--ar)));
   aspect-ratio: var(--ar);
   overflow: hidden;
@@ -383,6 +458,8 @@ const STYLES = `
 }
 
 .bif-info {
+  position: relative;
+  z-index: 1;
   view-transition-name: bif-info;
   justify-self: center;
   width: 100%;
@@ -474,6 +551,8 @@ const STYLES = `
   .bif-nav { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
+  .bif-ambient img, .bif-glow img { animation: none; }
+  .bif-ambient { transition: none; }
   .bif-lightbox *, .bif-lightbox { animation: none !important; transition: none !important; }
 }
 `;
@@ -536,6 +615,50 @@ function LazyImage({ src, alt }) {
         />
       )}
     </span>
+  );
+}
+
+/* ---------- Ambient ---------- */
+
+// Stack of blurred layers: the newest fades in over the previous one, which
+// is dropped once the fade has finished.
+function AmbientLayers({ src, instant = false }) {
+  const [layers, setLayers] = useState([]);
+
+  useEffect(() => {
+    if (!src) return;
+    setLayers((ls) =>
+      ls[ls.length - 1]?.src === src
+        ? ls
+        : instant
+        ? [{ src, key: `${src}-${Date.now()}`, instant }]
+        : [...ls.filter((l) => l.src !== src).slice(-1), { src, key: `${src}-${Date.now()}` }]
+    );
+  }, [src]);
+
+  useEffect(() => {
+    if (layers.length < 2) return;
+    const t = setTimeout(() => setLayers((ls) => ls.slice(-1)), 2200);
+    return () => clearTimeout(t);
+  }, [layers]);
+
+  return layers.map((l) => (
+    <img
+      key={l.key}
+      src={l.src}
+      alt=""
+      decoding="async"
+      style={l.instant ? { animation: "none" } : undefined}
+    />
+  ));
+}
+
+function Ambient({ src, visible, instant }) {
+  return (
+    <div class={`bif-ambient${visible ? " is-visible" : ""}`} aria-hidden="true">
+      <AmbientLayers src={src} instant={instant} />
+      <span class="bif-ambient-veil" />
+    </div>
   );
 }
 
@@ -704,6 +827,10 @@ function Lightbox({
     >
       {item && (
         <>
+          <div class="bif-glow" aria-hidden="true">
+            <AmbientLayers src={item.thumb} />
+            <span class="bif-glow-veil" />
+          </div>
           <div class="bif-topbar">
             <span class="bif-count" aria-live="polite">
               {activeTag && `#${activeTag} · `}
@@ -761,7 +888,7 @@ function Lightbox({
 
 /* ---------- Feed ---------- */
 
-function ImageFeed({ handle }) {
+function ImageFeed({ handle, ambient = null }) {
   const [posts, setPosts] = useState([]);
   const [loading, setLoading] = useState(true);
   const [filterHashtag, setFilterHashtag] = useState(
@@ -775,6 +902,8 @@ function ImageFeed({ handle }) {
   indexRef.current = lightboxIndex;
   const filterRef = useRef(null);
   filterRef.current = filterHashtag;
+  const [focusId, setFocusId] = useState(null);
+  const [inView, setInView] = useState(false);
 
   useEffect(() => {
     if (handle) {
@@ -839,6 +968,21 @@ function ImageFeed({ handle }) {
     });
   };
 
+  // After viewing a photo, keep it as the ambient mood when the lightbox
+  // closes, until the visitor deliberately hovers another photo (or scrolls
+  // well away).
+  const ambientPinRef = useRef(null);
+  const pinAmbientTo = (i) => {
+    const item = filteredImages[i];
+    if (!ambient || !item) return;
+    ambientPinRef.current = { id: item.id, scrollY: window.scrollY };
+    setFocusId(item.id);
+  };
+
+  useEffect(() => {
+    if (lightboxIndex != null) pinAmbientTo(lightboxIndex);
+  }, [lightboxIndex]);
+
   const closeLightbox = ({ animate = true } = {}) => {
     const i = indexRef.current;
     const dialog = dialogRef.current;
@@ -851,6 +995,7 @@ function ImageFeed({ handle }) {
         tile.scrollIntoView({ block: "center" });
       }
     }
+    pinAmbientTo(i);
 
     const hide = async () => {
       if (dialog.open) dialog.close();
@@ -944,6 +1089,128 @@ function ImageFeed({ handle }) {
     return () => window.removeEventListener("popstate", onPop);
   }, []);
 
+  // Ambient: on desktop, follow a hovered tile (after a dwell), otherwise the
+  // one nearest the viewport centre. On touch, change only on scroll pauses.
+  const hoverRef = useRef(null);
+  useEffect(() => {
+    if (!ambient || loading) return;
+    const root = rootRef.current;
+    let raf = 0;
+    let timer = 0;
+    let pending = null;
+    // Hover needs a deliberate dwell before the mood shifts; scrolling only a
+    // short settle so the background keeps up with the page.
+    const HOVER_DWELL_MS = 1200;
+    const SCROLL_SETTLE_MS = 160;
+    const propose = (id, delay) => {
+      const pin = ambientPinRef.current;
+      if (pin) {
+        if (id == null || id === pin.id) return; // keep the viewed photo
+        ambientPinRef.current = null; // a different photo takes over
+      }
+      if (id === pending) return; // still dwelling on the same tile
+      clearTimeout(timer);
+      pending = id;
+      if (id == null) return;
+      timer = setTimeout(() => {
+        pending = null;
+        const pin = ambientPinRef.current;
+        if (pin && pin.id !== id) return; // a photo was viewed meanwhile
+        setFocusId(id);
+      }, delay);
+    };
+    // The tile at the viewport centre, or null while a viewed photo is still
+    // pinned (until the page has scrolled well away from it).
+    const centerTile = () => {
+      const pin = ambientPinRef.current;
+      if (pin) {
+        if (Math.abs(window.scrollY - pin.scrollY) < window.innerHeight / 2) return null;
+        ambientPinRef.current = null; // scrolled well away: follow the page again
+      }
+      const el = document.elementFromPoint(window.innerWidth / 2, window.innerHeight / 2);
+      const li = el?.closest?.(".bif-grid > li");
+      return li && root.contains(li) ? li : null;
+    };
+
+    // Desktop: follow the centre tile shortly after it changes.
+    const fromCenter = () => {
+      raf = 0;
+      if (hoverRef.current != null) return;
+      const li = centerTile();
+      if (li) propose(Number(li.dataset.id), SCROLL_SETTLE_MS);
+    };
+
+    // Touch (no hover): only change once scrolling has stopped, and only when
+    // one photo is clearly centred, so a flick or a pause between two photos
+    // never shifts the mood.
+    const touch = window.matchMedia?.("(hover: none)").matches;
+    const TOUCH_SETTLE_MS = 400;
+    const CENTRED = 0.3; // photo centre within 30% of its height of screen centre
+    let settleTimer = 0;
+    const fromDominant = () => {
+      const pin = ambientPinRef.current;
+      if (pin) {
+        if (Math.abs(window.scrollY - pin.scrollY) < window.innerHeight / 2) return;
+        ambientPinRef.current = null;
+      }
+      const mid = window.innerHeight / 2;
+      let best = null;
+      root.querySelectorAll(".bif-grid > li").forEach((li) => {
+        const r = li.getBoundingClientRect();
+        if (r.bottom < 0 || r.top > window.innerHeight) return;
+        const dist = Math.abs(r.top + r.height / 2 - mid);
+        if (!best || dist < best.dist) best = { li, dist, height: r.height };
+      });
+      if (best && best.dist <= CENTRED * best.height) {
+        setFocusId(Number(best.li.dataset.id));
+      }
+    };
+
+    const onScroll = touch
+      ? () => {
+          clearTimeout(settleTimer);
+          settleTimer = setTimeout(fromDominant, TOUCH_SETTLE_MS);
+        }
+      : () => {
+          if (!raf) raf = requestAnimationFrame(fromCenter);
+        };
+    const onOver = (e) => {
+      if (e.pointerType !== "mouse") return; // taps aren't hovers
+      const li = e.target.closest?.(".bif-grid > li");
+      hoverRef.current = li ? Number(li.dataset.id) : null;
+      if (li) propose(hoverRef.current, HOVER_DWELL_MS);
+      else propose(null);
+    };
+    const onLeave = (e) => {
+      if (e.pointerType !== "mouse") return;
+      hoverRef.current = null;
+      onScroll();
+    };
+    const io = new IntersectionObserver(
+      ([entry]) => setInView(entry.isIntersecting),
+      { rootMargin: "-25% 0px -25% 0px" }
+    );
+    io.observe(root);
+    window.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("resize", onScroll);
+    root.addEventListener("pointerover", onOver);
+    root.addEventListener("pointerleave", onLeave);
+    touch ? fromDominant() : fromCenter();
+    return () => {
+      io.disconnect();
+      cancelAnimationFrame(raf);
+      clearTimeout(timer);
+      clearTimeout(settleTimer);
+      window.removeEventListener("scroll", onScroll);
+      window.removeEventListener("resize", onScroll);
+      root.removeEventListener("pointerover", onOver);
+      root.removeEventListener("pointerleave", onLeave);
+    };
+  }, [ambient, loading]);
+
+  const focusItem =
+    allImages.find((item) => item.id === focusId) ?? filteredImages[0] ?? null;
+
   if (loading) {
     return (
       <div>
@@ -960,9 +1227,18 @@ function ImageFeed({ handle }) {
   return (
     <div
       ref={rootRef}
-      style={{ containerType: "inline-size", position: "relative" }}
+      class="bif-root"
+      data-ambient={ambient || undefined}
+      style={{ position: "relative" }}
     >
       <style>{STYLES}</style>
+      {ambient && (
+        <Ambient
+          src={focusItem?.thumb}
+          visible={inView}
+          instant={lightboxIndex != null}
+        />
+      )}
       <ul class="bif-grid" aria-label={`Photos from @${handle}`}>
         {filteredImages.map((item, idx) => (
           <li key={item.id} data-id={item.id}>
@@ -1009,6 +1285,7 @@ function ImageFeed({ handle }) {
         onNext={() => step(1)}
         onRequestClose={() => closeLightbox()}
         onClosed={() => {
+          if (indexRef.current != null) pinAmbientTo(indexRef.current);
           lockScroll(false);
           setLightboxIndex(null);
         }}
@@ -1020,24 +1297,33 @@ function ImageFeed({ handle }) {
 }
 
 class BlueskyImageFeed extends HTMLElement {
+  static get observedAttributes() {
+    return ["user-profile", "ambient"];
+  }
+
   connectedCallback() {
-    const handle = this.getAttribute("user-profile");
-    render(<ImageFeed handle={handle} />, this);
+    this.#render();
   }
 
   disconnectedCallback() {
     render(null, this);
   }
 
-  static get observedAttributes() {
-    return ["user-profile"];
+  attributeChangedCallback(name, oldValue, newValue) {
+    if (oldValue !== newValue && this.isConnected) this.#render();
   }
 
-  attributeChangedCallback(name, oldValue, newValue) {
-    if (name === "user-profile" && oldValue !== newValue) {
-      const handle = this.getAttribute("user-profile");
-      render(<ImageFeed handle={handle} />, this);
-    }
+  #render() {
+    // <bluesky-image-feed ambient> → dark; ambient="light" → light wash
+    const ambient = this.hasAttribute("ambient")
+      ? this.getAttribute("ambient") === "light"
+        ? "light"
+        : "dark"
+      : null;
+    render(
+      <ImageFeed handle={this.getAttribute("user-profile")} ambient={ambient} />,
+      this
+    );
   }
 }
 
