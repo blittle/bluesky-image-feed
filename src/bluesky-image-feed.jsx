@@ -116,22 +116,12 @@ const ICONS = {
 /* ---------- Styles ---------- */
 
 const STYLES = `
-@keyframes bif-shimmer {
-  0% { background-position: -1000px 0; }
-  100% { background-position: 1000px 0; }
-}
 @keyframes bif-fade-in { from { opacity: 0; } }
 @keyframes bif-pop-in { from { opacity: 0; transform: scale(0.96); } }
 @keyframes bif-enter-next { from { opacity: 0; transform: translateX(56px) scale(0.98); } }
 @keyframes bif-enter-prev { from { opacity: 0; transform: translateX(-56px) scale(0.98); } }
 @keyframes bif-spin { to { transform: rotate(360deg); } }
 
-.bif-skeleton {
-  background: linear-gradient(90deg, #f0f0f0 25%, #e0e0e0 50%, #f0f0f0 75%);
-  background-size: 1000px 100%;
-  animation: bif-shimmer 2s infinite;
-}
-.bif-fade-in { animation: bif-fade-in 0.5s ease-in both; }
 
 /* Active-filter pill: floats at the bottom of the viewport while the
    gallery is on screen; zero-height sticky wrapper takes no layout space. */
@@ -209,6 +199,7 @@ const STYLES = `
 
 .bif-grid {
   display: grid;
+  gap: var(--bif-gap, 0);
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 400px), 1fr));
   list-style: none;
   margin: 0;
@@ -221,6 +212,50 @@ const STYLES = `
   position: relative;
   cursor: zoom-in;
   box-sizing: border-box;
+}
+.bif-thumb {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  overflow: hidden;
+  background: var(--bif-placeholder, #eeeef0);
+}
+.bif-thumb.is-loading {
+  background: linear-gradient(
+    100deg,
+    var(--bif-placeholder, #eeeef0) 30%,
+    var(--bif-placeholder-hi, #f7f7f8) 50%,
+    var(--bif-placeholder, #eeeef0) 70%
+  );
+  background-size: 300% 100%;
+  animation: bif-sheen 1.6s ease-in-out infinite;
+}
+.bif-thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0;
+  transition: transform 0.9s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.bif-thumb img.is-loaded {
+  opacity: 1;
+  animation: bif-develop 0.9s cubic-bezier(0.2, 0.8, 0.2, 1) var(--bif-delay, 0ms) backwards;
+}
+.bif-tile:hover .bif-thumb img.is-loaded { transform: scale(1.035); }
+@keyframes bif-develop {
+  from { opacity: 0; filter: blur(14px); transform: scale(1.08); }
+}
+@keyframes bif-sheen {
+  from { background-position: 100% 0; }
+  to { background-position: 0 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .bif-thumb img, .bif-thumb img.is-loaded, .bif-thumb.is-loading {
+    animation: none;
+    transition: none;
+  }
+  .bif-tile:hover .bif-thumb img.is-loaded { transform: none; }
 }
 .bif-tile:focus-visible {
   outline: 3px solid #0085ff;
@@ -445,50 +480,59 @@ const STYLES = `
 
 /* ---------- Grid image ---------- */
 
-function LazyImage({ src, alt }) {
-  const [isVisible, setIsVisible] = useState(false);
-  const ref = useRef(null);
+// One shared observer: tiles that scroll into view together get increasing
+// delays so a row "develops" left-to-right instead of all at once.
+const STAGGER_MS = 60;
+const STAGGER_MAX = 8;
+const lazyCallbacks = new WeakMap();
+let lazyObserver = null;
 
-  useEffect(() => {
-    const observer = new IntersectionObserver(
-      ([entry]) => {
-        if (entry.isIntersecting) {
-          setIsVisible(true);
-          observer.disconnect();
-        }
+function observeLazy(el, onVisible) {
+  if (!lazyObserver) {
+    lazyObserver = new IntersectionObserver(
+      (entries) => {
+        entries
+          .filter((e) => e.isIntersecting)
+          .sort(
+            (a, b) =>
+              a.boundingClientRect.top - b.boundingClientRect.top ||
+              a.boundingClientRect.left - b.boundingClientRect.left
+          )
+          .forEach((entry, i) => {
+            lazyObserver.unobserve(entry.target);
+            lazyCallbacks.get(entry.target)?.(Math.min(i, STAGGER_MAX) * STAGGER_MS);
+            lazyCallbacks.delete(entry.target);
+          });
       },
       { rootMargin: "200px" }
     );
+  }
+  lazyCallbacks.set(el, onVisible);
+  lazyObserver.observe(el);
+  return () => {
+    lazyObserver.unobserve(el);
+    lazyCallbacks.delete(el);
+  };
+}
 
-    if (ref.current) {
-      observer.observe(ref.current);
-    }
+function LazyImage({ src, alt }) {
+  const [delay, setDelay] = useState(null);
+  const [loaded, setLoaded] = useState(false);
+  const ref = useRef(null);
 
-    return () => observer.disconnect();
-  }, []);
+  useEffect(() => observeLazy(ref.current, setDelay), []);
 
   return (
-    <span
-      ref={ref}
-      style={{
-        display: "block",
-        width: "100%",
-        aspectRatio: "1/1",
-        backgroundColor: "#f0f0f0",
-        overflow: "hidden",
-      }}
-    >
-      {isVisible && (
+    <span ref={ref} class={`bif-thumb${loaded ? "" : " is-loading"}`}>
+      {delay != null && (
         <img
           src={src}
           alt={alt}
-          className="bif-fade-in"
-          style={{
-            width: "100%",
-            height: "100%",
-            objectFit: "cover",
-            display: "block",
-          }}
+          decoding="async"
+          draggable={false}
+          class={loaded ? "is-loaded" : ""}
+          style={{ "--bif-delay": `${delay}ms` }}
+          onLoad={() => setLoaded(true)}
         />
       )}
     </span>
@@ -906,11 +950,7 @@ function ImageFeed({ handle }) {
         <style>{STYLES}</style>
         <div class="bif-grid">
           {Array.from({ length: 12 }).map((_, idx) => (
-            <div
-              key={idx}
-              class="bif-skeleton"
-              style={{ width: "100%", aspectRatio: "1/1" }}
-            />
+            <span key={idx} class="bif-thumb is-loading" />
           ))}
         </div>
       </div>
