@@ -323,6 +323,93 @@ const STYLES = `
   .bif-ambient img { animation-duration: 2s; }
 }
 
+/* ---------- Darkroom ---------- */
+
+/* Scroll-driven, no JS: photos sit muted at the screen edges and reach full
+   colour near the centre, then fade back as they leave. Hover (or keyboard
+   focus) develops a tile fully. The photo also drifts slowly inside its frame. */
+@property --bif-dev { syntax: "<number>"; inherits: true; initial-value: 1; }
+@property --bif-lift { syntax: "<number>"; inherits: true; initial-value: 0; }
+@property --bif-top { syntax: "<number>"; inherits: true; initial-value: 0; }
+/* At the top of the page the first rows can never reach the screen centre,
+   so everything starts developed and the effect eases in as you scroll. */
+@keyframes bif-top {
+  from { --bif-top: 1; }
+  to { --bif-top: 0; }
+}
+@keyframes bif-darkroom {
+  0% { --bif-dev: var(--bif-dark-min, 0); }
+  40%, 60% { --bif-dev: 1; }
+  100% { --bif-dev: var(--bif-dark-min, 0); }
+}
+@keyframes bif-drift {
+  from { translate: 0 -5%; }
+  to { translate: 0 5%; }
+}
+@supports (animation-timeline: view()) {
+  .bif-root[data-darkroom] {
+    animation: bif-top linear both;
+    animation-timeline: scroll(nearest block);
+    animation-range: 0px 45vh;
+  }
+  .bif-root[data-darkroom] .bif-tile {
+    view-timeline: --bif-tile block;
+    animation: bif-darkroom linear both;
+    animation-timeline: --bif-tile;
+    animation-range: cover;
+    transition: --bif-lift 0.7s cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  .bif-root[data-darkroom] .bif-tile:hover,
+  .bif-root[data-darkroom] .bif-tile:focus-visible { --bif-lift: 1; }
+  .bif-root[data-darkroom] .bif-thumb {
+    --d: max(var(--bif-dev), var(--bif-lift), var(--bif-top));
+    /* the photo in focus is sharp, full colour and full size; the rest
+       recede: grey, dark, a little soft and slightly smaller */
+    filter:
+      grayscale(calc(1 - var(--d)))
+      brightness(calc(0.4 + 0.6 * var(--d)))
+      contrast(calc(0.8 + 0.2 * var(--d)))
+      blur(calc((1 - var(--d)) * 2.5px));
+    scale: calc(0.93 + 0.07 * var(--d));
+    will-change: filter, scale;
+  }
+  /* The focus ring belongs to the photo, so it scales with it instead of
+     being covered as the photo grows back to full size. */
+  .bif-root[data-darkroom] .bif-tile:focus-visible { outline: none; }
+  .bif-root[data-darkroom] .bif-tile:focus-visible::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    outline: 2px solid var(--bif-focus, #0085ff);
+    outline-offset: 3px;
+    scale: calc(0.93 + 0.07 * max(var(--bif-dev), var(--bif-lift), var(--bif-top)));
+  }
+  .bif-root[data-darkroom][data-ambient="dark"] { --bif-focus: rgb(255 255 255 / 0.85); }
+  .bif-root[data-darkroom][data-ambient] .bif-tile { box-shadow: none; }
+  .bif-root[data-darkroom][data-ambient] .bif-thumb {
+    box-shadow: 0 18px 40px -24px rgb(0 0 0 / 0.6);
+  }
+  .bif-root[data-darkroom] .bif-thumb img {
+    scale: 1.14;
+    animation: bif-drift linear both;
+    animation-timeline: --bif-tile;
+    animation-range: cover;
+  }
+  .bif-root[data-darkroom] .bif-thumb img.is-loaded {
+    animation:
+      bif-develop 0.9s cubic-bezier(0.2, 0.8, 0.2, 1) var(--bif-delay, 0ms) backwards,
+      bif-drift linear both;
+    animation-timeline: auto, --bif-tile;
+    animation-range: normal, cover;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .bif-root[data-darkroom] .bif-thumb img,
+  .bif-root[data-darkroom] .bif-thumb img.is-loaded { animation: none; scale: none; }
+  .bif-root[data-darkroom] .bif-tile { transition: none; }
+}
+
 /* Lightbox glow: the open photo, blurred, replaces the flat black backdrop */
 .bif-glow {
   position: absolute;
@@ -888,7 +975,7 @@ function Lightbox({
 
 /* ---------- Feed ---------- */
 
-function ImageFeed({ handle, ambient = null }) {
+function ImageFeed({ handle, ambient = null, darkroom = false }) {
   const [posts, setPosts] = useState([]);
   const [loading, setLoading] = useState(true);
   const [filterHashtag, setFilterHashtag] = useState(
@@ -1229,6 +1316,7 @@ function ImageFeed({ handle, ambient = null }) {
       ref={rootRef}
       class="bif-root"
       data-ambient={ambient || undefined}
+      data-darkroom={darkroom || undefined}
       style={{ position: "relative" }}
     >
       <style>{STYLES}</style>
@@ -1298,7 +1386,7 @@ function ImageFeed({ handle, ambient = null }) {
 
 class BlueskyImageFeed extends HTMLElement {
   static get observedAttributes() {
-    return ["user-profile", "ambient"];
+    return ["user-profile", "ambient", "darkroom"];
   }
 
   connectedCallback() {
@@ -1321,7 +1409,11 @@ class BlueskyImageFeed extends HTMLElement {
         : "dark"
       : null;
     render(
-      <ImageFeed handle={this.getAttribute("user-profile")} ambient={ambient} />,
+      <ImageFeed
+        handle={this.getAttribute("user-profile")}
+        ambient={ambient}
+        darkroom={this.hasAttribute("darkroom")}
+      />,
       this
     );
   }
