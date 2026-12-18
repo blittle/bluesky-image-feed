@@ -1,6 +1,9 @@
 /* @jsxImportSource preact */
 import { render } from "preact";
-import { useState, useEffect } from "preact/hooks";
+import { useState, useEffect, useRef } from "preact/hooks";
+
+const EXCLUDED_TAGS = ["photography", "noai"];
+const HERO = "bif-hero";
 
 async function getImagePostsFromUser(handle) {
   const url = `https://public.api.bsky.app/xrpc/app.bsky.feed.getAuthorFeed?actor=${encodeURIComponent(
@@ -31,8 +34,11 @@ async function getImagePostsFromUser(handle) {
           thumb: img.thumb,
           fullsize: img.fullsize,
           alt: img.alt,
+          aspectRatio: img.aspectRatio
+            ? img.aspectRatio.width / img.aspectRatio.height
+            : null,
         })),
-        createdAt: post.indexedAt,
+        createdAt: post.record?.createdAt || post.indexedAt,
         replyCount: post.replyCount || 0,
         repostCount: post.repostCount || 0,
         likeCount: post.likeCount || 0,
@@ -43,11 +49,594 @@ async function getImagePostsFromUser(handle) {
   return postsWithImages;
 }
 
+function parseTextAndHashtags(text = "") {
+  const hashtagRegex = /#\w+/g;
+  const hashtags = (text.match(hashtagRegex) || [])
+    .map((tag) => tag.substring(1))
+    .filter((tag) => !EXCLUDED_TAGS.includes(tag.toLowerCase()));
+  const textWithoutHashtags = text.replace(hashtagRegex, "").trim();
+  return { text: textWithoutHashtags, hashtags };
+}
+
+function postUrl(post) {
+  const rkey = post.uri.split("/").pop();
+  return `https://bsky.app/profile/${post.author.handle}/post/${rkey}`;
+}
+
+const dateFormat = new Intl.DateTimeFormat(undefined, {
+  year: "numeric",
+  month: "short",
+  day: "numeric",
+});
+
+const compactNumber = new Intl.NumberFormat(undefined, {
+  notation: "compact",
+});
+
+const nextTick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+const prefersReducedMotion = () =>
+  window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+
+const canViewTransition = () =>
+  typeof document.startViewTransition === "function" && !prefersReducedMotion();
+
+function lockScroll(lock) {
+  document.documentElement.style.overflow = lock ? "hidden" : "";
+}
+
+/* ---------- Icons ---------- */
+
+const Icon = ({ d, size = 20, ...rest }) => (
+  <svg
+    width={size}
+    height={size}
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    stroke-width="1.75"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+    aria-hidden="true"
+    {...rest}
+  >
+    <path d={d} />
+  </svg>
+);
+
+const ICONS = {
+  close: "M6 6l12 12M18 6L6 18",
+  prev: "M15 5l-7 7 7 7",
+  next: "M9 5l7 7-7 7",
+  heart:
+    "M12 20s-7-4.35-7-10a4 4 0 0 1 7-2.65A4 4 0 0 1 19 10c0 5.65-7 10-7 10z",
+  external: "M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5",
+};
+
+/* ---------- Styles ---------- */
+
+const STYLES = `
+@keyframes bif-shimmer {
+  0% { background-position: -1000px 0; }
+  100% { background-position: 1000px 0; }
+}
+@keyframes bif-slide-down {
+  from { opacity: 0; transform: translateY(-10px); }
+}
+@keyframes bif-fade-in { from { opacity: 0; } }
+@keyframes bif-pop-in { from { opacity: 0; transform: scale(0.96); } }
+@keyframes bif-enter-next { from { opacity: 0; transform: translateX(56px) scale(0.98); } }
+@keyframes bif-enter-prev { from { opacity: 0; transform: translateX(-56px) scale(0.98); } }
+@keyframes bif-spin { to { transform: rotate(360deg); } }
+
+.bif-skeleton {
+  background: linear-gradient(90deg, #f0f0f0 25%, #e0e0e0 50%, #f0f0f0 75%);
+  background-size: 1000px 100%;
+  animation: bif-shimmer 2s infinite;
+}
+.bif-fade-in { animation: bif-fade-in 0.5s ease-in both; }
+.bif-filter-banner { animation: bif-slide-down 0.3s ease-out; }
+
+.bif-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 400px), 1fr));
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.bif-tile {
+  all: unset;
+  display: block;
+  width: 100%;
+  position: relative;
+  cursor: zoom-in;
+  box-sizing: border-box;
+}
+.bif-tile:focus-visible {
+  outline: 3px solid #0085ff;
+  outline-offset: -3px;
+  z-index: 1;
+}
+
+/* ---------- Lightbox ---------- */
+
+.bif-lightbox {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: #0b0b0c;
+  color: #e7e7e9;
+  overflow: hidden;
+  font: inherit;
+}
+.bif-lightbox:focus { outline: none; }
+.bif-lightbox::backdrop { background: #0b0b0c; }
+.bif-lightbox[open] {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+.bif-lightbox[data-anim="fade"][open] { animation: bif-fade-in 0.25s ease both; }
+
+.bif-stage {
+  position: relative;
+  min-height: 0;
+  box-sizing: border-box;
+  padding: 56px 80px 20px;
+  display: grid;
+  place-items: center;
+  container-type: size;
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.bif-frame {
+  --ar: 1;
+  position: relative;
+  width: min(100cqw, calc(100cqh * var(--ar)));
+  aspect-ratio: var(--ar);
+  overflow: hidden;
+  background: #161618;
+  view-transition-name: ${HERO};
+}
+.bif-frame img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  -webkit-user-drag: none;
+}
+.bif-full { opacity: 0; transition: opacity 0.45s ease; }
+.bif-full.is-loaded { opacity: 1; }
+.bif-spinner {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 1.5px solid rgb(255 255 255 / 0.2);
+  border-top-color: rgb(255 255 255 / 0.8);
+  animation: bif-spin 0.8s linear infinite;
+}
+.bif-frame.bif-enter-next { animation: bif-enter-next 0.38s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.bif-frame.bif-enter-prev { animation: bif-enter-prev 0.38s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.bif-lightbox[data-anim="fade"] .bif-frame:not(.bif-enter-next):not(.bif-enter-prev) {
+  animation: bif-pop-in 0.3s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.bif-btn {
+  all: unset;
+  box-sizing: border-box;
+  display: inline-grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 999px;
+  color: rgb(255 255 255 / 0.5);
+  cursor: pointer;
+  transition: color 0.15s ease, opacity 0.2s ease;
+}
+.bif-btn:hover { color: #fff; }
+.bif-btn:focus-visible { outline: 1px solid rgb(255 255 255 / 0.5); }
+.bif-btn:disabled { opacity: 0 !important; pointer-events: none; }
+
+.bif-nav {
+  position: absolute;
+  top: 50%;
+  translate: 0 -50%;
+  opacity: 0;
+}
+.bif-stage:hover .bif-nav,
+.bif-nav:focus-visible { opacity: 1; }
+.bif-nav.bif-prev { left: 18px; }
+.bif-nav.bif-next { right: 18px; }
+
+.bif-topbar {
+  position: fixed;
+  inset: 0 0 auto 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 8px 6px 24px;
+  pointer-events: none;
+  z-index: 2;
+}
+.bif-topbar > * { pointer-events: auto; }
+.bif-count {
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  font-variant-numeric: tabular-nums;
+  color: rgb(255 255 255 / 0.4);
+}
+
+.bif-info {
+  view-transition-name: bif-info;
+  justify-self: center;
+  width: 100%;
+  max-width: 720px;
+  box-sizing: border-box;
+  padding: 0 24px 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 14px;
+  line-height: 1.55;
+  animation: bif-fade-in 0.35s ease both;
+}
+.bif-caption {
+  margin: 0;
+  color: rgb(255 255 255 / 0.8);
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  max-height: 30dvh;
+  overflow-y: auto;
+}
+.bif-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+  font-size: 12.5px;
+  color: rgb(255 255 255 / 0.4);
+  font-variant-numeric: tabular-nums;
+}
+.bif-tag {
+  all: unset;
+  cursor: pointer;
+  color: rgb(255 255 255 / 0.6);
+  transition: color 0.15s ease;
+}
+.bif-tag:hover { color: #fff; }
+.bif-tag:focus-visible,
+.bif-link:focus-visible { outline: 1px solid rgb(255 255 255 / 0.5); outline-offset: 2px; }
+.bif-meta-end {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+}
+.bif-stat,
+.bif-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.bif-link {
+  color: inherit;
+  text-decoration: none;
+  transition: color 0.15s ease;
+}
+.bif-link:hover { color: #fff; }
+
+/* View transition: thumbnail grows into the lightbox */
+::view-transition-group(${HERO}) {
+  animation-duration: 0.45s;
+  animation-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+::view-transition-old(${HERO}),
+::view-transition-new(${HERO}) {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  animation-duration: 0.45s;
+}
+::view-transition-old(root),
+::view-transition-new(root) { animation-duration: 0.3s; }
+::view-transition-new(bif-info) {
+  animation: bif-info-in 0.45s cubic-bezier(0.2, 0.8, 0.2, 1) 0.1s both;
+}
+::view-transition-old(bif-info) {
+  animation: bif-fade-out 0.15s ease both;
+}
+@keyframes bif-info-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes bif-fade-out { to { opacity: 0; } }
+
+@media (max-width: 640px) {
+  .bif-stage { padding: 52px 0 14px; }
+  .bif-info { padding: 0 16px 20px; }
+  .bif-topbar { padding-left: 16px; }
+}
+@media (hover: none) {
+  .bif-nav { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .bif-lightbox *, .bif-lightbox { animation: none !important; transition: none !important; }
+}
+`;
+
+/* ---------- Grid image ---------- */
+
+function LazyImage({ src, alt }) {
+  const [isVisible, setIsVisible] = useState(false);
+  const ref = useRef(null);
+
+  useEffect(() => {
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry.isIntersecting) {
+          setIsVisible(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: "200px" }
+    );
+
+    if (ref.current) {
+      observer.observe(ref.current);
+    }
+
+    return () => observer.disconnect();
+  }, []);
+
+  return (
+    <span
+      ref={ref}
+      style={{
+        display: "block",
+        width: "100%",
+        aspectRatio: "1/1",
+        backgroundColor: "#f0f0f0",
+        overflow: "hidden",
+      }}
+    >
+      {isVisible && (
+        <img
+          src={src}
+          alt={alt}
+          className="bif-fade-in"
+          style={{
+            width: "100%",
+            height: "100%",
+            objectFit: "cover",
+            display: "block",
+          }}
+        />
+      )}
+    </span>
+  );
+}
+
+/* ---------- Lightbox ---------- */
+
+function LightboxFrame({ item, direction }) {
+  const [loaded, setLoaded] = useState(false);
+  const [ratio, setRatio] = useState(item.aspectRatio || 1);
+
+  return (
+    <div
+      class={`bif-frame${direction ? ` bif-enter-${direction}` : ""}`}
+      style={{ "--ar": ratio }}
+    >
+      <img
+        src={item.thumb}
+        alt=""
+        aria-hidden="true"
+        draggable={false}
+        onLoad={(e) => {
+          if (!item.aspectRatio && e.currentTarget.naturalHeight) {
+            setRatio(e.currentTarget.naturalWidth / e.currentTarget.naturalHeight);
+          }
+        }}
+      />
+      <img
+        class={`bif-full${loaded ? " is-loaded" : ""}`}
+        src={item.fullsize}
+        alt={item.alt || ""}
+        draggable={false}
+        onLoad={() => setLoaded(true)}
+      />
+      {!loaded && <span class="bif-spinner" aria-hidden="true" />}
+    </div>
+  );
+}
+
+function LightboxDetails({ item, onTag }) {
+  const { post } = item;
+  const { text, hashtags } = parseTextAndHashtags(post.text);
+
+  return (
+    <div class="bif-info">
+      {text && <p class="bif-caption">{text}</p>}
+      <div class="bif-meta">
+        {hashtags.map((tag) => (
+          <button
+            key={tag}
+            type="button"
+            class="bif-tag"
+            onClick={() => onTag(tag)}
+            aria-label={`Show all photos tagged ${tag}`}
+          >
+            #{tag}
+          </button>
+        ))}
+        <span class="bif-meta-end">
+          <time dateTime={post.createdAt}>
+            {dateFormat.format(new Date(post.createdAt))}
+          </time>
+          <span class="bif-stat" aria-label={`${post.likeCount} likes`}>
+            <Icon d={ICONS.heart} size={13} />
+            {compactNumber.format(post.likeCount)}
+          </span>
+          <a
+            class="bif-link"
+            href={postUrl(post)}
+            target="_blank"
+            rel="noopener"
+            aria-label="View on Bluesky"
+          >
+            Bluesky
+            <Icon d={ICONS.external} size={12} />
+          </a>
+        </span>
+      </div>
+    </div>
+  );
+}
+
+function Lightbox({
+  dialogRef,
+  items,
+  index,
+  direction,
+  onPrev,
+  onNext,
+  onRequestClose,
+  onClosed,
+  onTag,
+}) {
+  const item = index != null ? items[index] : null;
+  const swipe = useRef(null);
+  const suppressClick = useRef(false);
+
+  // Preload neighbours so prev/next feel instant.
+  useEffect(() => {
+    if (index == null) return;
+    [index - 1, index + 1].forEach((i) => {
+      if (items[i]) new Image().src = items[i].fullsize;
+    });
+  }, [index, items]);
+
+  const onKeyDown = (e) => {
+    if (e.key === "ArrowLeft") {
+      e.preventDefault();
+      onPrev();
+    } else if (e.key === "ArrowRight") {
+      e.preventDefault();
+      onNext();
+    }
+  };
+
+  const onPointerDown = (e) => {
+    swipe.current = { x: e.clientX, y: e.clientY };
+  };
+
+  const onPointerUp = (e) => {
+    const start = swipe.current;
+    swipe.current = null;
+    if (!start) return;
+    const dx = e.clientX - start.x;
+    const dy = e.clientY - start.y;
+    if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+      suppressClick.current = true;
+      dx < 0 ? onNext() : onPrev();
+    }
+  };
+
+  const onStageClick = (e) => {
+    if (suppressClick.current) {
+      suppressClick.current = false;
+      return;
+    }
+    // Clicking the empty area around the photo closes the viewer.
+    if (e.target === e.currentTarget) onRequestClose();
+  };
+
+  const key = item ? `${item.post.uri}-${item.imageIndex}` : null;
+
+  return (
+    <dialog
+      ref={dialogRef}
+      class="bif-lightbox"
+      tabIndex={-1}
+      aria-label="Photo viewer"
+      onCancel={(e) => {
+        e.preventDefault();
+        onRequestClose();
+      }}
+      onClose={onClosed}
+      onKeyDown={onKeyDown}
+    >
+      {item && (
+        <>
+          <div class="bif-topbar">
+            <span class="bif-count" aria-live="polite">
+              {index + 1} / {items.length}
+            </span>
+            <button
+              type="button"
+              class="bif-btn"
+              onClick={onRequestClose}
+              aria-label="Close"
+            >
+              <Icon d={ICONS.close} size={22} />
+            </button>
+          </div>
+
+          <div
+            class="bif-stage"
+            onPointerDown={onPointerDown}
+            onPointerUp={onPointerUp}
+            onPointerCancel={() => (swipe.current = null)}
+            onClick={onStageClick}
+          >
+            <LightboxFrame key={key} item={item} direction={direction} />
+            <button
+              type="button"
+              class="bif-btn bif-nav bif-prev"
+              onClick={onPrev}
+              disabled={index === 0}
+              aria-label="Previous photo"
+            >
+              <Icon d={ICONS.prev} />
+            </button>
+            <button
+              type="button"
+              class="bif-btn bif-nav bif-next"
+              onClick={onNext}
+              disabled={index === items.length - 1}
+              aria-label="Next photo"
+            >
+              <Icon d={ICONS.next} />
+            </button>
+          </div>
+
+          <LightboxDetails key={key} item={item} onTag={onTag} />
+        </>
+      )}
+    </dialog>
+  );
+}
+
+/* ---------- Feed ---------- */
+
 function ImageFeed({ handle }) {
   const [posts, setPosts] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [selectedIndex, setSelectedIndex] = useState(null);
   const [filterHashtag, setFilterHashtag] = useState(null);
+  const [lightboxIndex, setLightboxIndex] = useState(null);
+  const [direction, setDirection] = useState(null);
+  const rootRef = useRef(null);
+  const dialogRef = useRef(null);
+  const indexRef = useRef(null);
+  indexRef.current = lightboxIndex;
 
   useEffect(() => {
     if (handle) {
@@ -58,86 +647,119 @@ function ImageFeed({ handle }) {
     }
   }, [handle]);
 
-  const parseTextAndHashtags = (text) => {
-    const hashtagRegex = /#\w+/g;
-    const hashtags = text.match(hashtagRegex) || [];
-    const filteredHashtags = hashtags
-      .filter(
-        (tag) =>
-          tag.toLowerCase() !== "#photography" && tag.toLowerCase() !== "#noai"
-      )
-      .map((tag) => tag.substring(1));
-    const textWithoutHashtags = text.replace(hashtagRegex, "").trim();
-    return { text: textWithoutHashtags, hashtags: filteredHashtags };
-  };
+  useEffect(() => () => lockScroll(false), []);
 
   const allImages = posts.flatMap((post) =>
-    post.images.map((image) => ({
+    post.images.map((image, imageIndex) => ({
       ...image,
+      imageIndex,
       post,
     }))
   );
 
   const filteredImages = filterHashtag
-    ? allImages.filter((item) => {
-        if (!item.post.text) return false;
-        const { hashtags } = parseTextAndHashtags(item.post.text);
-        return hashtags.includes(filterHashtag);
-      })
+    ? allImages.filter((item) =>
+        parseTextAndHashtags(item.post.text).hashtags.includes(filterHashtag)
+      )
     : allImages;
 
-  const handleKeyDown = (idx, e) => {
-    if (e.key === "Enter" || e.key === " ") {
-      e.preventDefault();
-      setSelectedIndex(selectedIndex === idx ? null : idx);
-    } else if (e.key === "Escape" && selectedIndex !== null) {
-      setSelectedIndex(null);
+  const tileAt = (i) => rootRef.current?.querySelector(`[data-tile="${i}"]`);
+
+  // A tile keeps the hero name until its close transition finishes; clear any
+  // leftovers so a quick re-open never has two elements with the same name.
+  const clearHeroNames = () =>
+    rootRef.current
+      ?.querySelectorAll("[data-tile]")
+      .forEach((el) => (el.style.viewTransitionName = ""));
+
+  const openLightbox = (i) => {
+    const dialog = dialogRef.current;
+    const tile = tileAt(i);
+
+    const show = async () => {
+      setDirection(null);
+      setLightboxIndex(i);
+      await nextTick();
+      dialog.showModal();
+      dialog.focus({ preventScroll: true });
+      lockScroll(true);
+    };
+
+    if (!canViewTransition() || !tile) {
+      dialog.dataset.anim = "fade";
+      show();
+      return;
     }
+
+    delete dialog.dataset.anim;
+    clearHeroNames();
+    tile.style.viewTransitionName = HERO;
+    document.startViewTransition(async () => {
+      tile.style.viewTransitionName = "";
+      await show();
+    });
   };
 
-  const handleFocus = (idx) => {
-    if (selectedIndex !== null && selectedIndex !== idx) {
-      setSelectedIndex(null);
+  const closeLightbox = ({ animate = true } = {}) => {
+    const i = indexRef.current;
+    const dialog = dialogRef.current;
+    if (i == null || !dialog) return;
+
+    const tile = tileAt(i);
+    if (tile) {
+      const r = tile.getBoundingClientRect();
+      if (r.bottom < 0 || r.top > window.innerHeight) {
+        tile.scrollIntoView({ block: "center" });
+      }
     }
+
+    const hide = async () => {
+      if (dialog.open) dialog.close();
+      lockScroll(false);
+      setLightboxIndex(null);
+      await nextTick();
+    };
+
+    if (!animate || !canViewTransition() || !tile) {
+      hide();
+      return;
+    }
+
+    const transition = document.startViewTransition(async () => {
+      await hide();
+      clearHeroNames();
+      tile.style.viewTransitionName = HERO;
+    });
+    transition.finished.finally(() => {
+      tile.style.viewTransitionName = "";
+    });
+  };
+
+  const step = (delta) => {
+    const i = indexRef.current;
+    if (i == null) return;
+    const next = i + delta;
+    if (next < 0 || next >= filteredImages.length) return;
+    setDirection(delta > 0 ? "next" : "prev");
+    setLightboxIndex(next);
+  };
+
+  const filterByTag = (tag) => {
+    closeLightbox({ animate: false });
+    setFilterHashtag(tag);
+    rootRef.current?.scrollIntoView({ block: "start" });
   };
 
   if (loading) {
     return (
       <div>
-        <style>
-          {`
-          @keyframes shimmer {
-            0% {
-              background-position: -1000px 0;
-            }
-            100% {
-              background-position: 1000px 0;
-            }
-          }
-          .skeleton {
-            background: linear-gradient(90deg, #f0f0f0 25%, #e0e0e0 50%, #f0f0f0 75%);
-            background-size: 1000px 100%;
-            animation: shimmer 2s infinite;
-          }
-        `}
-        </style>
-        <div
-          style={{
-            display: "grid",
-            gridTemplateColumns:
-              "repeat(auto-fill, minmax(min(100%, 400px), 1fr))",
-          }}
-        >
-          {/* Show 12 skeleton boxes */}
+        <style>{STYLES}</style>
+        <div class="bif-grid">
           {Array.from({ length: 12 }).map((_, idx) => (
             <div
               key={idx}
-              className="skeleton"
-              style={{
-                width: "100%",
-                paddingBottom: "100%", // 1:1 aspect ratio
-                position: "relative",
-              }}
+              class="bif-skeleton"
+              style={{ width: "100%", aspectRatio: "1/1" }}
             />
           ))}
         </div>
@@ -146,40 +768,14 @@ function ImageFeed({ handle }) {
   }
 
   return (
-    <div style={{ containerType: "inline-size", position: "relative" }}>
-      <style>
-        {`
-        @keyframes slideDown {
-          from {
-            opacity: 0;
-            transform: translateY(-10px);
-          }
-          to {
-            opacity: 1;
-            transform: translateY(0);
-          }
-        }
-        @keyframes slideUp {
-          from {
-            opacity: 0;
-            transform: translateY(20px);
-          }
-          to {
-            opacity: 1;
-            transform: translateY(0);
-          }
-        }
-        .filter-banner {
-          animation: slideDown 0.3s ease-out;
-        }
-        .overlay-content {
-          animation: slideUp 0.3s ease-out;
-        }
-      `}
-      </style>
+    <div
+      ref={rootRef}
+      style={{ containerType: "inline-size", position: "relative" }}
+    >
+      <style>{STYLES}</style>
       {filterHashtag && (
         <div
-          className="filter-banner"
+          className="bif-filter-banner"
           style={{
             position: "fixed",
             top: 0,
@@ -213,145 +809,38 @@ function ImageFeed({ handle }) {
           </button>
         </div>
       )}
-      <div
-        style={{
-          display: "grid",
-          gridTemplateColumns:
-            "repeat(auto-fill, minmax(min(100%, 400px), 1fr))",
-        }}
-        role="grid"
-        aria-label={`Image feed from @${handle}`}
-      >
-        {filteredImages.map((item, idx) => {
-          const parsed = item.post.text
-            ? parseTextAndHashtags(item.post.text)
-            : { text: "", hashtags: [] };
-
-          return (
-            <div
-              key={idx}
-              role="gridcell"
-              style={{
-                position: "relative",
-                cursor: "pointer",
-                opacity:
-                  selectedIndex !== null && selectedIndex !== idx ? 0.6 : 1,
-                transition: "opacity 0.3s ease",
-              }}
-              onClick={() => setSelectedIndex(selectedIndex === idx ? null : idx)}
-              onKeyDown={(e) => handleKeyDown(idx, e)}
-              onFocus={() => handleFocus(idx)}
-              tabIndex={0}
-              aria-pressed={selectedIndex === idx}
-              aria-label={`Image ${idx + 1} from post: ${
-                item.post.text || "No description"
+      <ul class="bif-grid" aria-label={`Photos from @${handle}`}>
+        {filteredImages.map((item, idx) => (
+          <li key={`${item.post.uri}-${item.imageIndex}`}>
+            <button
+              type="button"
+              class="bif-tile"
+              data-tile={idx}
+              onClick={() => openLightbox(idx)}
+              aria-label={`Open photo ${idx + 1}: ${
+                item.alt || parseTextAndHashtags(item.post.text).text || "untitled"
               }`}
             >
-              <img
-                src={item.thumb}
-                alt={item.alt || ""}
-                style={{
-                  width: "100%",
-                  height: "100%",
-                  objectFit: "cover",
-                  display: "block",
-                }}
-                loading="lazy"
-              />
-              {selectedIndex === idx && (
-                <>
-                  <div
-                    style={{
-                      position: "absolute",
-                      top: "8px",
-                      right: "8px",
-                      backgroundColor: "rgba(0,0,0,0.7)",
-                      color: "#fff",
-                      padding: "8px 12px",
-                      borderRadius: "4px",
-                      fontSize: "14px",
-                      fontWeight: "500",
-                      pointerEvents: "none",
-                    }}
-                    aria-label={`${item.post.likeCount} likes`}
-                  >
-                    ❤️ {item.post.likeCount}
-                  </div>
-                  <div
-                    className="overlay-content"
-                    style={{
-                      position: "absolute",
-                      bottom: 0,
-                      left: 0,
-                      right: 0,
-                      background:
-                        "linear-gradient(to top, rgba(0,0,0,0.8) 0%, rgba(0,0,0,0.6) 50%, transparent 100%)",
-                      color: "#fff",
-                      padding: "48px 16px 16px 16px",
-                      pointerEvents: "none",
-                    }}
-                    aria-live="polite"
-                  >
-                    {parsed.text && (
-                      <p
-                        style={{
-                          margin: "0 0 12px 0",
-                          fontSize: "16px",
-                          lineHeight: "1.4",
-                        }}
-                      >
-                        {parsed.text}
-                      </p>
-                    )}
-                    {parsed.hashtags.length > 0 && (
-                      <div
-                        style={{
-                          display: "flex",
-                          gap: "8px",
-                          flexWrap: "wrap",
-                          marginBottom: "12px",
-                        }}
-                      >
-                        {parsed.hashtags.map((tag, tagIdx) => (
-                          <button
-                            key={tagIdx}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setFilterHashtag(tag);
-                              setSelectedIndex(null);
-                            }}
-                            onKeyDown={(e) => {
-                              if (e.key === "Enter" || e.key === " ") {
-                                e.stopPropagation();
-                                e.preventDefault();
-                                setFilterHashtag(tag);
-                                setSelectedIndex(null);
-                              }
-                            }}
-                            style={{
-                              backgroundColor: "rgba(255,255,255,0.2)",
-                              padding: "4px 8px",
-                              borderRadius: "4px",
-                              fontSize: "16px",
-                              fontWeight: "500",
-                              border: "none",
-                              color: "#fff",
-                              cursor: "pointer",
-                              pointerEvents: "auto",
-                            }}
-                          >
-                            {tag}
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                </>
-              )}
-            </div>
-          );
-        })}
-      </div>
+              <LazyImage src={item.thumb} alt="" />
+            </button>
+          </li>
+        ))}
+      </ul>
+
+      <Lightbox
+        dialogRef={dialogRef}
+        items={filteredImages}
+        index={lightboxIndex}
+        direction={direction}
+        onPrev={() => step(-1)}
+        onNext={() => step(1)}
+        onRequestClose={() => closeLightbox()}
+        onClosed={() => {
+          lockScroll(false);
+          setLightboxIndex(null);
+        }}
+        onTag={filterByTag}
+      />
     </div>
   );
 }
