@@ -5,12 +5,11 @@ A web component for displaying image feeds from Bluesky profiles. See an example
 ## Features
 
 - 📸 Displays all images from a Bluesky user's feed
-- 🏷️ Interactive hashtag filtering
-- ❤️ Shows like counts
-- ♿ Fully accessible with keyboard navigation
-- 📱 Responsive design using container queries
-- ✨ Smooth animations and transitions
-- 🎨 Full-width and customizable
+- 🖼️ Full-screen lightbox with full-resolution images, swipe and keyboard navigation
+- 🏷️ Hashtag filtering with animated transitions
+- ✨ View-transition animations (graceful fallback; respects reduced motion)
+- ♿ Accessible: native dialog, focus management, keyboard support
+- 🎨 Customizable with CSS custom properties
 
 ## Installation
 
@@ -65,6 +64,22 @@ Add this script tag to your HTML:
 
 - `user-profile` (required): The Bluesky handle to display images from (e.g., "username.bsky.social")
 
+## Styling
+
+Set these CSS custom properties on the element (or any ancestor):
+
+| Property | Default | Description |
+| --- | --- | --- |
+| `--bif-gap` | `0` | Space between photos |
+| `--bif-placeholder` | `#eeeef0` | Tile color while a photo loads |
+| `--bif-placeholder-hi` | `#f7f7f8` | Highlight of the loading shimmer |
+
+```css
+bluesky-image-feed {
+  --bif-gap: 4px;
+}
+```
+
 ## Customization
 
 The component is full-width and uses container queries to adapt to its container size. Wrap it in a container to control the width:
@@ -86,6 +101,7 @@ The component is full-width and uses container queries to adapt to its container
 
 ## Interaction
 
-- **Click an image** to view details, description, hashtags, and like count
-- **Click a hashtag badge** to filter the grid by that hashtag
-- **Keyboard navigation**: Tab to focus images, Enter/Space to select, Escape to deselect
+- **Click a photo** to open it full-screen with its caption, tags, date, and like count
+- **Navigate** with ←/→, the on-screen arrows, or by swiping; **Escape** or ✕ closes
+- **Click a tag** in the viewer to filter the gallery to photos with that tag
+- **Clear a filter** with the floating pill at the bottom of the gallery, the active tag in the viewer, or the browser's Back button
