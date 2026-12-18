@@ -52,7 +52,7 @@ async function getImagePostsFromUser(handle) {
 function parseTextAndHashtags(text = "") {
   const hashtagRegex = /#\w+/g;
   const hashtags = (text.match(hashtagRegex) || [])
-    .map((tag) => tag.substring(1))
+    .map((tag) => tag.substring(1).toLowerCase())
     .filter((tag) => !EXCLUDED_TAGS.includes(tag.toLowerCase()));
   const textWithoutHashtags = text.replace(hashtagRegex, "").trim();
   return { text: textWithoutHashtags, hashtags };
@@ -120,9 +120,6 @@ const STYLES = `
   0% { background-position: -1000px 0; }
   100% { background-position: 1000px 0; }
 }
-@keyframes bif-slide-down {
-  from { opacity: 0; transform: translateY(-10px); }
-}
 @keyframes bif-fade-in { from { opacity: 0; } }
 @keyframes bif-pop-in { from { opacity: 0; transform: scale(0.96); } }
 @keyframes bif-enter-next { from { opacity: 0; transform: translateX(56px) scale(0.98); } }
@@ -135,7 +132,80 @@ const STYLES = `
   animation: bif-shimmer 2s infinite;
 }
 .bif-fade-in { animation: bif-fade-in 0.5s ease-in both; }
-.bif-filter-banner { animation: bif-slide-down 0.3s ease-out; }
+
+/* Active-filter pill: floats at the bottom of the viewport while the
+   gallery is on screen; zero-height sticky wrapper takes no layout space. */
+.bif-chip-dock {
+  position: sticky;
+  bottom: 24px;
+  height: 0;
+  display: flex;
+  justify-content: center;
+  z-index: 5;
+  pointer-events: none;
+}
+.bif-chip {
+  all: unset;
+  box-sizing: border-box;
+  pointer-events: auto;
+  translate: 0 -100%;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  height: 40px;
+  padding: 0 8px 0 18px;
+  border-radius: 999px;
+  background: rgb(20 20 22 / 0.82);
+  backdrop-filter: blur(14px) saturate(1.4);
+  -webkit-backdrop-filter: blur(14px) saturate(1.4);
+  color: #fff;
+  font-size: 14px;
+  letter-spacing: 0.01em;
+  box-shadow: 0 10px 30px -10px rgb(0 0 0 / 0.5), 0 0 0 1px rgb(255 255 255 / 0.06);
+  cursor: pointer;
+  view-transition-name: bif-chip;
+  animation: bif-chip-in 0.4s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  transition: background 0.15s ease;
+}
+.bif-chip:hover { background: rgb(20 20 22 / 0.92); }
+.bif-chip:focus-visible { outline: 2px solid #0085ff; outline-offset: 3px; }
+.bif-chip-count {
+  color: rgb(255 255 255 / 0.5);
+  font-variant-numeric: tabular-nums;
+}
+.bif-chip-x {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: rgb(255 255 255 / 0.12);
+  transition: background 0.15s ease;
+}
+.bif-chip:hover .bif-chip-x { background: rgb(255 255 255 / 0.22); }
+@keyframes bif-chip-in { from { opacity: 0; transform: translateY(16px) scale(0.96); } }
+@keyframes bif-chip-out { to { opacity: 0; transform: translateY(16px) scale(0.96); } }
+::view-transition-new(bif-chip):only-child {
+  animation: bif-chip-in 0.4s cubic-bezier(0.2, 0.8, 0.2, 1) 0.1s both;
+}
+::view-transition-old(bif-chip):only-child {
+  animation: bif-chip-out 0.25s ease both;
+}
+
+/* Filter change: tiles glide to their new spots, others fade */
+.bif-grid > li { view-transition-class: bif-t; }
+::view-transition-group(*.bif-t) {
+  animation-duration: 0.5s;
+  animation-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+::view-transition-new(*.bif-t):only-child {
+  animation: bif-tile-in 0.4s cubic-bezier(0.2, 0.8, 0.2, 1) 0.12s both;
+}
+::view-transition-old(*.bif-t):only-child {
+  animation: bif-tile-out 0.22s ease both;
+}
+@keyframes bif-tile-in { from { opacity: 0; transform: scale(0.94); } }
+@keyframes bif-tile-out { to { opacity: 0; transform: scale(0.94); } }
 
 .bif-grid {
   display: grid;
@@ -314,7 +384,8 @@ const STYLES = `
   color: rgb(255 255 255 / 0.6);
   transition: color 0.15s ease;
 }
-.bif-tag:hover { color: #fff; }
+.bif-tag:hover,
+.bif-tag.is-active { color: #fff; }
 .bif-tag:focus-visible,
 .bif-link:focus-visible { outline: 1px solid rgb(255 255 255 / 0.5); outline-offset: 2px; }
 .bif-meta-end {
@@ -458,7 +529,7 @@ function LightboxFrame({ item, direction }) {
   );
 }
 
-function LightboxDetails({ item, onTag }) {
+function LightboxDetails({ item, activeTag, onTag }) {
   const { post } = item;
   const { text, hashtags } = parseTextAndHashtags(post.text);
 
@@ -466,17 +537,29 @@ function LightboxDetails({ item, onTag }) {
     <div class="bif-info">
       {text && <p class="bif-caption">{text}</p>}
       <div class="bif-meta">
-        {hashtags.map((tag) => (
-          <button
-            key={tag}
-            type="button"
-            class="bif-tag"
-            onClick={() => onTag(tag)}
-            aria-label={`Show all photos tagged ${tag}`}
-          >
-            #{tag}
-          </button>
-        ))}
+        {hashtags.map((tag) =>
+          tag === activeTag ? (
+            <button
+              key={tag}
+              type="button"
+              class="bif-tag is-active"
+              onClick={() => onTag(null)}
+              aria-label={`Clear ${tag} filter and show all photos`}
+            >
+              #{tag} ×
+            </button>
+          ) : (
+            <button
+              key={tag}
+              type="button"
+              class="bif-tag"
+              onClick={() => onTag(tag)}
+              aria-label={`Show all photos tagged ${tag}`}
+            >
+              #{tag}
+            </button>
+          )
+        )}
         <span class="bif-meta-end">
           <time dateTime={post.createdAt}>
             {dateFormat.format(new Date(post.createdAt))}
@@ -511,6 +594,7 @@ function Lightbox({
   onRequestClose,
   onClosed,
   onTag,
+  activeTag,
 }) {
   const item = index != null ? items[index] : null;
   const swipe = useRef(null);
@@ -578,6 +662,7 @@ function Lightbox({
         <>
           <div class="bif-topbar">
             <span class="bif-count" aria-live="polite">
+              {activeTag && `#${activeTag} · `}
               {index + 1} / {items.length}
             </span>
             <button
@@ -618,7 +703,12 @@ function Lightbox({
             </button>
           </div>
 
-          <LightboxDetails key={key} item={item} onTag={onTag} />
+          <LightboxDetails
+            key={key}
+            item={item}
+            activeTag={activeTag}
+            onTag={onTag}
+          />
         </>
       )}
     </dialog>
@@ -630,13 +720,17 @@ function Lightbox({
 function ImageFeed({ handle }) {
   const [posts, setPosts] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [filterHashtag, setFilterHashtag] = useState(null);
+  const [filterHashtag, setFilterHashtag] = useState(
+    () => history.state?.bifTag ?? null
+  );
   const [lightboxIndex, setLightboxIndex] = useState(null);
   const [direction, setDirection] = useState(null);
   const rootRef = useRef(null);
   const dialogRef = useRef(null);
   const indexRef = useRef(null);
   indexRef.current = lightboxIndex;
+  const filterRef = useRef(null);
+  filterRef.current = filterHashtag;
 
   useEffect(() => {
     if (handle) {
@@ -649,18 +743,19 @@ function ImageFeed({ handle }) {
 
   useEffect(() => () => lockScroll(false), []);
 
-  const allImages = posts.flatMap((post) =>
-    post.images.map((image, imageIndex) => ({
+  const allImages = posts.flatMap((post) => {
+    const { hashtags } = parseTextAndHashtags(post.text);
+    return post.images.map((image, imageIndex) => ({
       ...image,
       imageIndex,
+      hashtags,
       post,
-    }))
-  );
+    }));
+  });
+  allImages.forEach((item, i) => (item.id = i));
 
   const filteredImages = filterHashtag
-    ? allImages.filter((item) =>
-        parseTextAndHashtags(item.post.text).hashtags.includes(filterHashtag)
-      )
+    ? allImages.filter((item) => item.hashtags.includes(filterHashtag))
     : allImages;
 
   const tileAt = (i) => rootRef.current?.querySelector(`[data-tile="${i}"]`);
@@ -744,11 +839,66 @@ function ImageFeed({ handle }) {
     setLightboxIndex(next);
   };
 
+  // Give every tile a unique transition name for the duration of a filter
+  // change so the browser can animate each one to its new position.
+  const nameTiles = () =>
+    rootRef.current
+      ?.querySelectorAll(".bif-grid > li")
+      .forEach((li) => (li.style.viewTransitionName = `bif-t-${li.dataset.id}`));
+  const unnameTiles = () =>
+    rootRef.current
+      ?.querySelectorAll(".bif-grid > li")
+      .forEach((li) => (li.style.viewTransitionName = ""));
+
+  const applyFilter = (tag) => {
+    if (tag === filterRef.current) return;
+
+    const update = async () => {
+      setFilterHashtag(tag);
+      await nextTick();
+      const top = rootRef.current?.getBoundingClientRect().top ?? 0;
+      if (top < 0) window.scrollBy(0, top);
+    };
+
+    if (!canViewTransition()) {
+      update();
+      return;
+    }
+
+    nameTiles();
+    const transition = document.startViewTransition(async () => {
+      await update();
+      nameTiles();
+    });
+    transition.finished.finally(unnameTiles);
+  };
+
+  // Filters are kept in session history (no URL change) so the browser's
+  // Back button returns to the unfiltered gallery.
   const filterByTag = (tag) => {
     closeLightbox({ animate: false });
-    setFilterHashtag(tag);
-    rootRef.current?.scrollIntoView({ block: "start" });
+    const inFilteredEntry = history.state?.bifTag != null;
+    if (tag == null) {
+      if (inFilteredEntry) history.back(); // popstate applies the change
+      else applyFilter(null);
+      return;
+    }
+    const state = { ...history.state, bifTag: tag };
+    if (inFilteredEntry) history.replaceState(state, "");
+    else history.pushState(state, "");
+    applyFilter(tag);
   };
+
+  const popRef = useRef(null);
+  popRef.current = (e) => {
+    closeLightbox({ animate: false });
+    applyFilter(e.state?.bifTag ?? null);
+  };
+  useEffect(() => {
+    const onPop = (e) => popRef.current(e);
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
 
   if (loading) {
     return (
@@ -773,45 +923,9 @@ function ImageFeed({ handle }) {
       style={{ containerType: "inline-size", position: "relative" }}
     >
       <style>{STYLES}</style>
-      {filterHashtag && (
-        <div
-          className="bif-filter-banner"
-          style={{
-            position: "fixed",
-            top: 0,
-            left: 0,
-            right: 0,
-            padding: "16px",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            gap: "8px",
-            backgroundColor: "rgba(0, 0, 0, 0.5)",
-            backdropFilter: "blur(8px)",
-            color: "#fff",
-            zIndex: 100,
-          }}
-        >
-          <button
-            onClick={() => setFilterHashtag(null)}
-            style={{
-              backgroundColor: "#0085ff",
-              color: "#fff",
-              padding: "8px 16px",
-              borderRadius: "4px",
-              border: "none",
-              cursor: "pointer",
-              fontSize: "18px",
-              fontWeight: "500",
-            }}
-          >
-            {`${filterHashtag} ×`}
-          </button>
-        </div>
-      )}
       <ul class="bif-grid" aria-label={`Photos from @${handle}`}>
         {filteredImages.map((item, idx) => (
-          <li key={`${item.post.uri}-${item.imageIndex}`}>
+          <li key={item.id} data-id={item.id}>
             <button
               type="button"
               class="bif-tile"
@@ -827,6 +941,25 @@ function ImageFeed({ handle }) {
         ))}
       </ul>
 
+      {filterHashtag && (
+        <div class="bif-chip-dock">
+          <button
+            type="button"
+            class="bif-chip"
+            onClick={() => filterByTag(null)}
+            aria-label={`Clear ${filterHashtag} filter and show all photos`}
+          >
+            <span>
+              #{filterHashtag}{" "}
+              <span class="bif-chip-count">· {filteredImages.length}</span>
+            </span>
+            <span class="bif-chip-x" aria-hidden="true">
+              <Icon d={ICONS.close} size={14} />
+            </span>
+          </button>
+        </div>
+      )}
+
       <Lightbox
         dialogRef={dialogRef}
         items={filteredImages}
@@ -840,6 +973,7 @@ function ImageFeed({ handle }) {
           setLightboxIndex(null);
         }}
         onTag={filterByTag}
+        activeTag={filterHashtag}
       />
     </div>
   );
