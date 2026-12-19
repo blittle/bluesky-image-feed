@@ -85,6 +85,62 @@ function lockScroll(lock) {
   document.documentElement.style.overflow = lock ? "hidden" : "";
 }
 
+// Host pages may scroll an inner element (e.g. a page wrapper) instead of the
+// window, so always work with the nearest scrolling ancestor.
+function scrollParent(el) {
+  for (let node = el?.parentElement; node; node = node.parentElement) {
+    if (node === document.body || node === document.documentElement) break;
+    const { overflowY } = getComputedStyle(node);
+    if (/(auto|scroll|overlay)/.test(overflowY) && node.scrollHeight > node.clientHeight) {
+      return node;
+    }
+  }
+  return document.scrollingElement || document.documentElement;
+}
+
+const scrollTopOf = (el) => scrollParent(el).scrollTop;
+
+// Height of host fixed/sticky bars (e.g. a sticky site header) that cover
+// the top of the viewport above `el`.
+function coveredTop(el) {
+  const r = el.getBoundingClientRect();
+  const x = Math.min(Math.max(r.left + r.width / 2, 0), window.innerWidth - 1);
+  let cover = 0;
+  for (const node of document.elementsFromPoint(x, 1)) {
+    if (el.contains(node)) continue;
+    for (let n = node; n && n !== document.body; n = n.parentElement) {
+      const { position } = getComputedStyle(n);
+      if (position === "fixed" || position === "sticky") {
+        cover = Math.max(cover, n.getBoundingClientRect().bottom);
+        break;
+      }
+    }
+  }
+  return Math.min(Math.max(cover, 0), window.innerHeight / 2);
+}
+
+// Bring the top of `el` into view below any sticky host header, instantly
+// (host pages often set scroll-behavior: smooth).
+function scrollToTopOf(el) {
+  const cover = coveredTop(el);
+  if (el.getBoundingClientRect().top >= cover) return;
+  el.style.scrollMarginTop = `${cover}px`;
+  el.scrollIntoView({ block: "start", behavior: "instant" });
+}
+
+// Run a view transition that also works on host pages with their own view
+// transition styles: capture the page as "root" even if the host turned that
+// off, so the whole page (header included) fades consistently.
+function startTransition(update) {
+  const html = document.documentElement;
+  html.style.viewTransitionName = "root";
+  const transition = document.startViewTransition(update);
+  transition.finished.finally(() => {
+    html.style.viewTransitionName = "";
+  });
+  return transition;
+}
+
 /* ---------- Icons ---------- */
 
 const Icon = ({ d, size = 20, ...rest }) => (
@@ -606,6 +662,14 @@ const STYLES = `
 }
 .bif-link:hover { color: #fff; }
 
+/* View transition: the lightbox is its own layer, stacked above any named
+   layers of the host page (e.g. a sticky header) during the animation. */
+.bif-lightbox[open] { view-transition-name: bif-lightbox; }
+::view-transition-group(bif-lightbox) { z-index: 1000; animation-duration: 0.3s; }
+::view-transition-group(${HERO}) { z-index: 1001; }
+::view-transition-group(bif-info) { z-index: 1002; }
+::view-transition-group(bif-chip) { z-index: 1000; }
+
 /* View transition: thumbnail grows into the lightbox */
 ::view-transition-group(${HERO}) {
   animation-duration: 0.45s;
@@ -1049,7 +1113,7 @@ function ImageFeed({ handle, ambient = null, darkroom = false }) {
     delete dialog.dataset.anim;
     clearHeroNames();
     tile.style.viewTransitionName = HERO;
-    document.startViewTransition(async () => {
+    startTransition(async () => {
       tile.style.viewTransitionName = "";
       await show();
     });
@@ -1062,7 +1126,7 @@ function ImageFeed({ handle, ambient = null, darkroom = false }) {
   const pinAmbientTo = (i) => {
     const item = filteredImages[i];
     if (!ambient || !item) return;
-    ambientPinRef.current = { id: item.id, scrollY: window.scrollY };
+    ambientPinRef.current = { id: item.id, scrollY: scrollTopOf(rootRef.current) };
     setFocusId(item.id);
   };
 
@@ -1079,7 +1143,7 @@ function ImageFeed({ handle, ambient = null, darkroom = false }) {
     if (tile) {
       const r = tile.getBoundingClientRect();
       if (r.bottom < 0 || r.top > window.innerHeight) {
-        tile.scrollIntoView({ block: "center" });
+        tile.scrollIntoView({ block: "center", behavior: "instant" });
       }
     }
     pinAmbientTo(i);
@@ -1096,7 +1160,7 @@ function ImageFeed({ handle, ambient = null, darkroom = false }) {
       return;
     }
 
-    const transition = document.startViewTransition(async () => {
+    const transition = startTransition(async () => {
       await hide();
       clearHeroNames();
       tile.style.viewTransitionName = HERO;
@@ -1132,8 +1196,7 @@ function ImageFeed({ handle, ambient = null, darkroom = false }) {
     const update = async () => {
       setFilterHashtag(tag);
       await nextTick();
-      const top = rootRef.current?.getBoundingClientRect().top ?? 0;
-      if (top < 0) window.scrollBy(0, top);
+      if (rootRef.current) scrollToTopOf(rootRef.current);
     };
 
     if (!canViewTransition()) {
@@ -1142,7 +1205,7 @@ function ImageFeed({ handle, ambient = null, darkroom = false }) {
     }
 
     nameTiles();
-    const transition = document.startViewTransition(async () => {
+    const transition = startTransition(async () => {
       await update();
       nameTiles();
     });
@@ -1211,7 +1274,7 @@ function ImageFeed({ handle, ambient = null, darkroom = false }) {
     const centerTile = () => {
       const pin = ambientPinRef.current;
       if (pin) {
-        if (Math.abs(window.scrollY - pin.scrollY) < window.innerHeight / 2) return null;
+        if (Math.abs(scrollTopOf(root) - pin.scrollY) < window.innerHeight / 2) return null;
         ambientPinRef.current = null; // scrolled well away: follow the page again
       }
       const el = document.elementFromPoint(window.innerWidth / 2, window.innerHeight / 2);
@@ -1237,7 +1300,7 @@ function ImageFeed({ handle, ambient = null, darkroom = false }) {
     const fromDominant = () => {
       const pin = ambientPinRef.current;
       if (pin) {
-        if (Math.abs(window.scrollY - pin.scrollY) < window.innerHeight / 2) return;
+        if (Math.abs(scrollTopOf(root) - pin.scrollY) < window.innerHeight / 2) return;
         ambientPinRef.current = null;
       }
       const mid = window.innerHeight / 2;
@@ -1278,7 +1341,8 @@ function ImageFeed({ handle, ambient = null, darkroom = false }) {
       { rootMargin: "-25% 0px -25% 0px" }
     );
     io.observe(root);
-    window.addEventListener("scroll", onScroll, { passive: true });
+    // capture: also hears scrolling of an inner host scroller
+    document.addEventListener("scroll", onScroll, { capture: true, passive: true });
     window.addEventListener("resize", onScroll);
     root.addEventListener("pointerover", onOver);
     root.addEventListener("pointerleave", onLeave);
@@ -1288,7 +1352,7 @@ function ImageFeed({ handle, ambient = null, darkroom = false }) {
       cancelAnimationFrame(raf);
       clearTimeout(timer);
       clearTimeout(settleTimer);
-      window.removeEventListener("scroll", onScroll);
+      document.removeEventListener("scroll", onScroll, { capture: true });
       window.removeEventListener("resize", onScroll);
       root.removeEventListener("pointerover", onOver);
       root.removeEventListener("pointerleave", onLeave);
