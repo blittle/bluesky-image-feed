@@ -255,7 +255,7 @@ const STYLES = `
 
 .bif-grid {
   display: grid;
-  gap: var(--bif-gap, 0);
+  gap: var(--bif-gap, 8px);
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 400px), 1fr));
   list-style: none;
   margin: 0;
@@ -365,7 +365,7 @@ const STYLES = `
   padding: var(--bif-frame, clamp(12px, 4vw, 56px));
 }
 .bif-root[data-ambient] .bif-grid {
-  gap: var(--bif-gap, 10px);
+  gap: var(--bif-gap, 8px);
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
 }
 .bif-root[data-ambient] .bif-thumb {

@@ -70,7 +70,7 @@ Set these CSS custom properties on the element (or any ancestor):
 
 | Property | Default | Description |
 | --- | --- | --- |
-| `--bif-gap` | `0` | Space between photos |
+| `--bif-gap` | `8px` | Space between photos |
 | `--bif-placeholder` | `#eeeef0` | Tile color while a photo loads |
 | `--bif-placeholder-hi` | `#f7f7f8` | Highlight of the loading shimmer |
 
